@@ -60,8 +60,8 @@ except FileNotFoundError:
 # ---------------------------------------------------------------------------
 st.title("🌎 Terremotos significativos en el mundo (1965–2016)")
 st.markdown(
-    f"Análisis de **{len(df):,} terremotos de magnitud 5,5 o mayor** registrados por el Servicio Geológico ".replace(",", ".")
-    + 
+    f"Análisis de **{len(df):,} terremotos".replace(",", ".") + " de magnitud 5,5 o mayor** registrados por el Servicio Geológico "
+    
 "de los Estados Unidos (USGS). Use los filtros de la izquierda: todas las cifras y gráficos se "
     "actualizan con su selección."
 )
