@@ -30,7 +30,7 @@ COLORES_PROF = {"Superficial (<=70)": "#3b6ea5", "Intermedio (70-300)": "#e8b88a
 # ---------------------------------------------------------------------------
 @st.cache_data
 def cargar_datos(ruta: str = "database.csv") -> pd.DataFrame:
-    df = pd.read_csv(ruta)
+    df = pd.read_csv(ruta)  # El manejo del archivo faltante se hace al llamar la función
     # Columnas con más del 80 % de vacíos
     df = df.drop(columns=df.columns[df.isnull().mean() > 0.8])
     # Solo terremotos naturales (se excluyen explosiones nucleares y otros eventos)
@@ -45,37 +45,54 @@ def cargar_datos(ruta: str = "database.csv") -> pd.DataFrame:
     # Profundidades negativas (3 registros con ruido de medición)
     df = df[df["Depth"] >= 0].copy()
     # Categoría de profundidad (criterio sismológico usado en la Tarea 3)
-    df["Categoria_Prof"] = pd.cut(df["Depth"], bins=[-0.01, 70, 300, 700], labels=ORDEN_PROF)
+    df["Categoria_Prof"] = pd.cut(df["Depth"], bins=[-0.01, 70, 300, 700], labels=ORDEN_PROF).astype(str)
     return df
 
 
-df = cargar_datos()
+try:
+    df = cargar_datos()
+except FileNotFoundError:
+    st.error("No se encontró el archivo database.csv junto a app.py. Descárguelo de Kaggle (usgs/earthquake-database) y vuelva a cargar la página.")
+    st.stop()
 
 # ---------------------------------------------------------------------------
 # 2. Encabezado
 # ---------------------------------------------------------------------------
 st.title("🌎 Terremotos significativos en el mundo (1965–2016)")
 st.markdown(
-    "Análisis de **23.229 terremotos de magnitud 5,5 o mayor** registrados por el Servicio Geológico "
-    "de los Estados Unidos (USGS). Use los filtros de la izquierda: todas las cifras y gráficos se "
+    f"Análisis de **{len(df):,} terremotos de magnitud 5,5 o mayor** registrados por el Servicio Geológico ".replace(",", ".")
+    + 
+"de los Estados Unidos (USGS). Use los filtros de la izquierda: todas las cifras y gráficos se "
     "actualizan con su selección."
 )
 
 # ---------------------------------------------------------------------------
 # 3. Sidebar – filtros
 # ---------------------------------------------------------------------------
+mag_min, mag_max = float(df["Magnitude"].min()), float(df["Magnitude"].max())
+anio_min, anio_max = int(df["Year"].min()), int(df["Year"].max())
+
+
+def restablecer_filtros():
+    st.session_state["f_prof"] = ORDEN_PROF
+    st.session_state["f_mag"] = (mag_min, mag_max)
+    st.session_state["f_anio"] = (anio_min, anio_max)
+
+
+for clave, valor in {"f_prof": ORDEN_PROF, "f_mag": (mag_min, mag_max), "f_anio": (anio_min, anio_max)}.items():
+    st.session_state.setdefault(clave, valor)
+
 with st.sidebar:
     st.header("Filtros")
     cats = st.multiselect(
         "Profundidad del sismo",
         options=ORDEN_PROF,
-        default=ORDEN_PROF,
+        key="f_prof",
         help="Superficial: hasta 70 km · Intermedio: 70 a 300 km · Profundo: más de 300 km",
     )
-    mag_min, mag_max = float(df["Magnitude"].min()), float(df["Magnitude"].max())
-    rango_mag = st.slider("Magnitud", mag_min, mag_max, (mag_min, mag_max), step=0.1)
-    anio_min, anio_max = int(df["Year"].min()), int(df["Year"].max())
-    rango_anio = st.slider("Años", anio_min, anio_max, (anio_min, anio_max))
+    rango_mag = st.slider("Magnitud", mag_min, mag_max, step=0.1, key="f_mag")
+    rango_anio = st.slider("Años", anio_min, anio_max, key="f_anio")
+    st.button("Restablecer filtros", on_click=restablecer_filtros, width="stretch")
     st.caption("Fuente: USGS, publicado en Kaggle (usgs/earthquake-database).")
 
 df_f = df[
@@ -98,10 +115,10 @@ tab_exp, tab_vis, tab_est, tab_hal = st.tabs(
 with tab_exp:
     st.subheader("Cifras clave según los filtros")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Sismos registrados", f"{len(df_f):,}".replace(",", "."))
-    c2.metric("Magnitud media", dec(df_f["Magnitude"].mean()))
-    c3.metric("Desviación estándar de la magnitud", dec(df_f["Magnitude"].std()) if len(df_f) > 1 else "–")
-    c4.metric("Profundidad media", f"{df_f['Depth'].mean():.0f} km")
+    c1.metric("Sismos registrados", f"{len(df_f):,}".replace(",", "."), border=True)
+    c2.metric("Magnitud media", dec(df_f["Magnitude"].mean()), border=True)
+    c3.metric("Desviación estándar de la magnitud", dec(df_f["Magnitude"].std()) if len(df_f) > 1 else "–", border=True)
+    c4.metric("Profundidad media", f"{df_f['Depth'].mean():.0f} km", border=True)
 
     st.subheader("Tabla de sismos")
     cols = ["Datetime", "Latitude", "Longitude", "Depth", "Categoria_Prof", "Magnitude", "Magnitude Type", "Status"]
@@ -116,9 +133,22 @@ with tab_exp:
             "Depth": st.column_config.NumberColumn("Profundidad (km)", format="%.1f"),
             "Categoria_Prof": "Profundidad",
             "Magnitude": st.column_config.NumberColumn("Magnitud", format="%.1f"),
-            "Magnitude Type": "Método de cálculo",
-            "Status": "Estado de revisión",
+            "Magnitude Type": st.column_config.TextColumn(
+                "Método de cálculo",
+                help="Escala con la que se midió la magnitud. MW (momento sísmico) es la más usada hoy; MB y MS son escalas más antiguas.",
+            ),
+            "Status": st.column_config.TextColumn(
+                "Estado de revisión",
+                help="Reviewed: revisado por un sismólogo. Automatic: calculado automáticamente, sin revisión.",
+            ),
         },
+    )
+
+    st.download_button(
+        "Descargar estos datos (CSV)",
+        data=df_f[cols].to_csv(index=False).encode("utf-8"),
+        file_name="sismos_filtrados.csv",
+        mime="text/csv",
     )
 
 # ---------------------------------------------------------------------------
@@ -142,19 +172,20 @@ with tab_vis:
         st.markdown("**¿La profundidad cambia la fuerza del sismo?**")
         presentes = [c for c in ORDEN_PROF if c in df_f["Categoria_Prof"].unique()]
         fig, ax = plt.subplots(figsize=(6, 4))
-        # Se pasa la categoría como texto: con el tipo categórico, seaborn desfasa los colores
-        sns.violinplot(data=df_f.assign(Categoria_Prof=df_f["Categoria_Prof"].astype(str)), x="Categoria_Prof", y="Magnitude", order=presentes, hue="Categoria_Prof",
+        sns.violinplot(data=df_f, x="Categoria_Prof", y="Magnitude", order=presentes, hue="Categoria_Prof",
                        hue_order=presentes, palette=COLORES_PROF, inner="quartile", cut=0, legend=False, ax=ax)
         ax.set_xlabel("Profundidad (km)")
         ax.set_ylabel("Magnitud")
         ax.set_title("Magnitud según la profundidad")
         st.pyplot(fig)
         plt.close(fig)
-        st.caption("Las tres formas son casi iguales: superficiales y profundos tienen fuerzas parecidas.")
+        st.caption("Cada figura muestra cómo se reparten los sismos: donde es más ancha, hay más sismos de esa magnitud. "
+                   "Las líneas punteadas marcan el centro y la mitad central de los datos. "
+                   "Las tres formas son casi iguales: superficiales y profundos tienen fuerzas parecidas.")
 
     st.markdown("**¿Dónde ocurren?**")
     fig, ax = plt.subplots(figsize=(12, 5.5))
-    mapa = df_f.assign(Profundidad=df_f["Categoria_Prof"].astype(str), Magnitud=df_f["Magnitude"])
+    mapa = df_f.assign(Profundidad=df_f["Categoria_Prof"], Magnitud=df_f["Magnitude"])
     sns.scatterplot(data=mapa, x="Longitude", y="Latitude", hue="Profundidad", hue_order=presentes,
                     palette=COLORES_PROF, size="Magnitud", sizes=(4, 110), alpha=0.5, ax=ax)
     ax.set_xlim(-180, 180)
@@ -225,9 +256,19 @@ with tab_est:
 
 # ---------------------------------------------------------------------------
 # 7. Hallazgos – narrativa para audiencia no técnica
-#    BORRADOR: Daniel debe ajustarlo con sus palabras (Ejercicio IA T4-C).
+#    Los dos gráficos usan todos los datos y no cambian con los filtros,
+#    por eso se calculan una sola vez (caché).
 # ---------------------------------------------------------------------------
+@st.cache_data
+def resumen_hallazgos(datos: pd.DataFrame):
+    por_prof = datos.groupby("Categoria_Prof")["Magnitude"].mean().reindex(ORDEN_PROF)
+    decada = datos.groupby((datos["Year"] // 10) * 10).agg(sismos=("Magnitude", "size"), anios=("Year", "nunique"))
+    return por_prof, decada["sismos"] / decada["anios"]
+
+
+
 with tab_hal:
+    st.info("Esta sección resume **todos los datos** (1965–2016). Sus cifras y gráficos no cambian con los filtros.")
     st.subheader("¿Qué analicé?")
     st.markdown(
         "Revisé más de 23.000 terremotos fuertes (magnitud 5,5 o mayor) ocurridos en todo el mundo entre 1965 "
@@ -236,8 +277,10 @@ with tab_hal:
     )
     st.subheader("¿Qué encontré?")
     st.markdown(
-        "- **La profundidad no indica la fuerza.** Un sismo cercano a la superficie no es más fuerte que uno profundo: "
-        "en promedio, los dos tipos tienen casi la misma magnitud (5,88).\n"
+        "- **Saber a qué profundidad tiembla no ayuda a anticipar qué tan fuerte será el sismo.** En los más de "
+        "23.000 casos revisados, los sismos cercanos a la superficie y los que ocurren a cientos de kilómetros "
+        "tuvieron, en promedio, la misma fuerza (cerca de 5,9). Esto no quiere decir que la profundidad no importe: este análisis mide la fuerza "
+        "con que se origina el sismo, no los daños que causa en la superficie.\n"
         "- **La ubicación indica dónde, no qué tan fuerte.** Los sismos se concentran en franjas alrededor del "
         "océano Pacífico, en los bordes de las placas tectónicas, pero en esas zonas hay sismos de todas las fuerzas.\n"
         "- **Cada año se registran más sismos**, pero la fuerza promedio se mantiene cerca de 5,9.\n"
@@ -245,21 +288,19 @@ with tab_hal:
     )
     c1, c2 = st.columns(2)
     with c1:
-        conteo = df.groupby("Categoria_Prof", observed=True)["Magnitude"].agg(["mean", "size"]).reindex(ORDEN_PROF)
+        media_prof, prom_anual = resumen_hallazgos(df)
         fig, ax = plt.subplots(figsize=(5.5, 3.8))
-        ax.bar(["Superficiales", "Intermedios", "Profundos"], conteo["mean"],
+        ax.bar(["Superficiales", "Intermedios", "Profundos"], media_prof,
                color=[COLORES_PROF[c] for c in ORDEN_PROF])
         ax.set_ylim(5.5, 6.1)
-        for i, v in enumerate(conteo["mean"]):
+        for i, v in enumerate(media_prof):
             ax.text(i, v + 0.01, f"{v:.2f}", ha="center")
         ax.set_ylabel("Fuerza promedio (magnitud)")
         ax.set_title("La fuerza promedio es casi igual\nsin importar la profundidad")
         st.pyplot(fig)
         plt.close(fig)
+        st.caption("Ojo: el eje vertical empieza en 5,5 para que se vea la diferencia; las tres barras son casi iguales.")
     with c2:
-        decada = df.groupby((df["Year"] // 10) * 10).agg(sismos=("Magnitude", "size"))
-        anios = df.groupby((df["Year"] // 10) * 10)["Year"].nunique()
-        prom_anual = decada["sismos"] / anios
         fig, ax = plt.subplots(figsize=(5.5, 3.8))
         ax.bar([f"{int(d)}s" for d in prom_anual.index], prom_anual.values, color="#3b6ea5")
         ax.set_ylabel("Sismos registrados por año (promedio)")
